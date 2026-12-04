@@ -1,0 +1,111 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ahoi-bot",
+  // Same Cloudflare account as the website (afterhoursoutreach.ca repo).
+  // Service bindings only work between Workers on one account.
+  "account_id": "76222ab803494dc84947546283e1a63a",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Discord calls https://ahoi-bot.<subdomain>.workers.dev/interactions.
+  "workers_dev": true,
+  // Preview versions would share the production D1 database and queue.
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+  },
+  "vars": {
+    // Discord Developer Portal → General Information. Not secret.
+    "DISCORD_APPLICATION_ID": "",
+    "DISCORD_PUBLIC_KEY": "",
+    // Test server first, real server at go-live. See deployment.md.
+    "DISCORD_GUILD_ID": "",
+    "DISCORD_EVENTS_CHANNEL_ID": "",
+    // Linked from error replies.
+    "WEBSITE_URL": "https://afterhoursoutreach.ca",
+  },
+  "secrets": {
+    "required": ["DISCORD_BOT_TOKEN", "OPS_TOKEN"],
+  },
+  // The website Worker. It must export a `BotApi` WorkerEntrypoint (src/contract.ts).
+  "services": [
+    {
+      "binding": "WEBSITE",
+      "service": "afterhoursoutreach-ca",
+      "entrypoint": "BotApi",
+    },
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ahoi-bot",
+      // Replace with the id printed by `pnpm wrangler d1 create ahoi-bot`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "queues": {
+    "producers": [{ "binding": "SYNC_QUEUE", "queue": "ahoi-bot-sync" }],
+    "consumers": [
+      {
+        "queue": "ahoi-bot-sync",
+        "max_batch_size": 10,
+        "max_batch_timeout": 3,
+        "max_retries": 5,
+        "max_concurrency": 1,
+        "dead_letter_queue": "ahoi-bot-sync-dlq",
+      },
+    ],
+  },
+  "triggers": {
+    // Poll the website every minute. Unchanged events cost no Discord calls.
+    "crons": ["* * * * *"],
+  },
+
+  "env": {
+    // Local testing against the mock website in mock/ (see deployment.md Part A).
+    // Run with `pnpm dev:mock`. Never deployed. Put real test-server values in
+    // .dev.vars.mock; they override the empty vars below.
+    "mock": {
+      "name": "ahoi-bot-mock",
+      "workers_dev": false,
+      "vars": {
+        "DISCORD_APPLICATION_ID": "",
+        "DISCORD_PUBLIC_KEY": "",
+        "DISCORD_GUILD_ID": "",
+        "DISCORD_EVENTS_CHANNEL_ID": "",
+        "WEBSITE_URL": "http://localhost:8788",
+      },
+      "services": [
+        {
+          "binding": "WEBSITE",
+          "service": "ahoi-bot-mock-website",
+          "entrypoint": "BotApi",
+        },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ahoi-bot-mock",
+          "database_id": "00000000-0000-0000-0000-000000000001",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "SYNC_QUEUE", "queue": "ahoi-bot-mock-sync" },
+        ],
+        "consumers": [
+          {
+            "queue": "ahoi-bot-mock-sync",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "max_concurrency": 1,
+          },
+        ],
+      },
+      "triggers": { "crons": [] },
+    },
+  },
+}

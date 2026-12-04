@@ -1,0 +1,22 @@
+# Local secrets and settings. Never commit the real files.
+#
+# Mock testing (deployment.md Part A): copy this to .dev.vars.mock
+# Plain `pnpm dev`: copy this to .dev.vars
+#
+# Deployed values are set in wrangler.jsonc (vars) and with
+# `pnpm wrangler secret put <NAME>` (secrets), not here.
+
+# Discord Developer Portal → your application → General Information.
+DISCORD_APPLICATION_ID=
+DISCORD_PUBLIC_KEY=
+
+# Right-click your test server / #patrol-announcements → Copy ID
+# (needs Developer Mode: User Settings → Advanced).
+DISCORD_GUILD_ID=
+DISCORD_EVENTS_CHANNEL_ID=
+
+# Discord Developer Portal → Bot → Reset Token.
+DISCORD_BOT_TOKEN=
+
+# Any long random string, e.g. `openssl rand -hex 32`. Guards POST /ops/resync.
+OPS_TOKEN=

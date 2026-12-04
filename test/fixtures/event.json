@@ -1,0 +1,16 @@
+{
+  "id": "evt_1",
+  "startsAt": "2026-12-05T05:00:00.000Z",
+  "location": {
+    "name": "Main Street Library",
+    "url": "https://maps.example.com/?q=library"
+  },
+  "capacity": 12,
+  "signupCount": 7,
+  "groups": [
+    { "label": "Medics", "filled": 1, "capacity": 2 },
+    { "label": "New volunteers", "filled": 2, "capacity": 4 }
+  ],
+  "status": "open",
+  "url": "https://afterhoursoutreach.ca/volunteer/events#evt_1"
+}
