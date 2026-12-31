@@ -1,90 +1,98 @@
 /**
- * The RPC contract between this bot and the website Worker.
+ * The RPC contract between the website and the Discord bot (`ahoi-bot`).
  *
- * The website implements `BotApi` as a named WorkerEntrypoint; the mock in
- * `mock/` implements the same interface for local testing. Keep both sides in
- * sync, and make every change additive: new fields optional, bot support
- * shipped before the website relies on it.
+ * This file is identical in both repos: `src/server/bot/contract.ts` in the
+ * website, which implements `BotApi`, and `src/contract.ts` in the bot. The two
+ * deploy separately, so only make additive changes: new fields optional, with
+ * bot support shipped before the website relies on it.
  */
 
 /**
- * - open: accepting signups
- * - full: no spots left
- * - closed: upcoming, but signups are closed
- * - cancelled: called off
- * - ended: already started or over
+ * - open: accepting sign-ups, including just after the start
+ * - scheduled: upcoming, but sign-ups are not open
+ * - started: in progress, past the sign-up cutoff
+ * - previous: the most recently ended patrol
+ * - cancelled: called off, before its original start
  */
-export type EventStatus = "open" | "full" | "closed" | "cancelled" | "ended";
+export type PatrolState =
+  "open" | "scheduled" | "started" | "previous" | "cancelled";
 
-/** One line of the per-role breakdown, e.g. "Medics 1 / 2". */
-export interface BotEventGroup {
-  label: string;
-  filled: number;
-  capacity: number;
+export type HeldGroup = "medics" | "new_volunteers";
+
+export interface PatrolPerson {
+  /** Display name, such as "Vince C.". Nothing else about them is shared. */
+  name: string;
+  medic: boolean;
 }
 
-export interface BotEvent {
+export interface ChannelPatrol {
   id: string;
-  /** Heading for the post. The bot uses "Patrol" when absent. */
-  title?: string;
+  title: string;
   /** ISO 8601. */
   startsAt: string;
-  location?: { name: string; url?: string };
-  capacity: number;
-  signupCount: number;
-  /** Optional per-role breakdown shown under the total. The website picks labels. */
-  groups?: BotEventGroup[];
-  status: EventStatus;
+  endsAt: string;
+  location: string;
   /** Event page on the website. */
   url: string;
+  state: PatrolState;
+  signedUp: number;
+  spots: number;
+  medics: { signedUp: number; min: number };
+  newVolunteers: { signedUp: number; max: number };
+  /** Groups the only remaining spots are saved for. Empty when anyone fits, or
+   * when the patrol is full. */
+  heldFor: HeldGroup[];
+  /** The roster in sign-up order. Empty once cancelled. */
+  people: PatrolPerson[];
 }
 
+export interface PatrolChannel {
+  /**
+   * Every post that should exist, oldest patrol first. Cancelled patrols are
+   * listed until their original start: the bot marks the ones it already
+   * posted and never posts the others.
+   */
+  patrols: ChannelPatrol[];
+}
+
+/** What a reply says about the patrol. Always current, never from the post. */
+export type PatrolSummary = Omit<ChannelPatrol, "people">;
+
 /**
- * `message` is a human-readable reason from the website, shown to the member.
- * `url` is where the member can fix the problem (link Discord, sign in).
+ * `message` is a reason written for the member. `url` is where they can fix the
+ * problem, such as linking Discord or signing in.
  */
-export interface JoinResult {
+export interface SignupResult {
   status:
     | "joined"
     | "already_joined"
     | "full"
-    | "closed"
-    | "not_linked"
-    | "sign_in_required"
-    | "not_allowed"
-    | "not_found";
-  message?: string;
-  url?: string;
-}
-
-export interface LeaveResult {
-  status:
+    | "new_volunteers_full"
+    | "held"
     | "left"
     | "not_joined"
-    | "locked"
+    /** Past the cutoff, cancelled, ended or not open yet. */
+    | "closed"
+    | "not_found"
     | "not_linked"
     | "sign_in_required"
-    | "not_found";
+    /** Inactive, not approved, or refused for another stated reason. */
+    | "not_allowed";
+  patrol?: PatrolSummary;
   message?: string;
   url?: string;
 }
 
 /** Methods the website exposes to the bot. Not a general admin API. */
 export interface BotApi {
-  /** null when the event is deleted or hidden: the bot removes its post. */
-  getEvent(eventId: string): Promise<BotEvent | null>;
-  /** Every event that should have a post now: visible upcoming events and
-   * those that ended in the last ~2 days. Polled every minute. */
-  listEvents(): Promise<BotEvent[]>;
-  join(eventId: string, discordUserId: string): Promise<JoinResult>;
-  leave(eventId: string, discordUserId: string): Promise<LeaveResult>;
+  /** Throws rather than returning an empty channel when it can't be read. */
+  getChannel(): Promise<PatrolChannel>;
+  join(patrolId: string, discordUserId: string): Promise<SignupResult>;
+  leave(patrolId: string, discordUserId: string): Promise<SignupResult>;
 }
 
-export type SyncReason = "created" | "updated" | "deleted" | "signups";
-
-/** Body of each message on the sync queue. */
-export interface SyncMessage {
-  eventId: string;
-  /** Set by reconcile when the event dropped out of the website's list. */
-  retire?: boolean;
+/** Methods the bot exposes to the website. */
+export interface BotSync {
+  /** Something shown in the patrol channel may have changed. */
+  patrolsChanged(): Promise<void>;
 }

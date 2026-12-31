@@ -3,54 +3,46 @@ import {
   ComponentType,
   InteractionResponseType,
   MessageFlags,
-  type APIActionRowComponent,
-  type APIComponentInMessageActionRow,
 } from "discord-api-types/v10";
 import { editOriginal } from "../discord/rest";
 import type { BotEnv } from "../env";
-
-export type Components =
-  APIActionRowComponent<APIComponentInMessageActionRow>[];
+import type { Components } from "../render/patrol";
 
 export interface Reply {
   content: string;
-  /** Link button shown under the reply, e.g. "Connect Discord". */
+  components?: Components;
+  /** Link button shown under the reply, e.g. "Log in". */
   link?: { label: string; url: string };
 }
 
-export function replyBody(reply: Reply) {
-  const components: Components = reply.link
-    ? [
-        {
-          type: ComponentType.ActionRow,
-          components: [
-            {
-              type: ComponentType.Button,
-              style: ButtonStyle.Link,
-              label: reply.link.label,
-              url: reply.link.url,
-            },
-          ],
-        },
-      ]
-    : [];
+export function replyBody({ content, components = [], link }: Reply) {
   return {
-    content: reply.content,
-    components,
+    content,
+    components: link
+      ? [
+          ...components,
+          {
+            type: ComponentType.ActionRow,
+            components: [
+              {
+                type: ComponentType.Button,
+                style: ButtonStyle.Link,
+                label: link.label,
+                url: link.url,
+              },
+            ],
+          },
+        ]
+      : components,
     allowed_mentions: { parse: [] },
   };
 }
 
 /** Immediate private reply (type 4, ephemeral). */
-export function ephemeral(reply: Reply, components?: Components) {
-  const body = replyBody(reply);
+export function ephemeral(content: string) {
   return Response.json({
     type: InteractionResponseType.ChannelMessageWithSource,
-    data: {
-      ...body,
-      components: components ?? body.components,
-      flags: MessageFlags.Ephemeral,
-    },
+    data: { ...replyBody({ content }), flags: MessageFlags.Ephemeral },
   });
 }
 
@@ -73,8 +65,8 @@ export function finishLater(
         );
         reply = {
           content:
-            "Something went wrong. Please try again, or use the website.",
-          link: { label: "Open website", url: env.WEBSITE_URL },
+            "Something went wrong, and nothing was confirmed. Please try again, or use the website.",
+          link: { label: "Open website", url: `${env.WEBSITE_URL}/events` },
         };
       }
       try {

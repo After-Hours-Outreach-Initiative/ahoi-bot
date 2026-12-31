@@ -1,10 +1,9 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Hono } from "hono";
-import type { SyncMessage, SyncReason } from "./contract";
-import type { BotEnv } from "./env";
+import type { BotSync as BotSyncContract } from "./contract";
+import type { BotEnv, SyncMessage } from "./env";
 import { handleInteraction } from "./interactions/router";
-import { consumeSyncBatch } from "./sync/consumer";
-import { reconcile } from "./sync/reconcile";
+import { consumeSyncBatch, requestSync, syncChannel } from "./sync/channel";
 
 const app = new Hono<{ Bindings: BotEnv }>();
 
@@ -14,7 +13,7 @@ app.post("/interactions", (c) =>
   handleInteraction(c.req.raw, c.env, c.executionCtx),
 );
 
-/** Manual full reconcile, e.g. after go-live or clearing the dead-letter queue. */
+/** Sync right away and report the result, e.g. after go-live. */
 app.post("/ops/resync", async (c) => {
   if (
     !(await sameSecret(
@@ -23,7 +22,7 @@ app.post("/ops/resync", async (c) => {
     ))
   )
     return c.text("Unauthorized", 401);
-  return c.json(await reconcile(c.env));
+  return c.json(await syncChannel(c.env));
 });
 
 async function sameSecret(a: string, b: string) {
@@ -36,14 +35,14 @@ async function sameSecret(a: string, b: string) {
 
 /**
  * RPC entrypoint the website (or the mock) can call through a service binding
- * to update a post right away instead of waiting for the next minute's poll.
+ * to update the channel right away instead of waiting for the next minute.
  */
-export class BotSync extends WorkerEntrypoint<BotEnv> {
-  async eventChanged(eventId: string, reason: SyncReason): Promise<void> {
-    if (typeof eventId !== "string" || !eventId || eventId.length > 64)
-      throw new Error("Invalid eventId");
-    console.log(JSON.stringify({ action: "event_changed", eventId, reason }));
-    await this.env.SYNC_QUEUE.send({ eventId });
+export class BotSync
+  extends WorkerEntrypoint<BotEnv>
+  implements BotSyncContract
+{
+  async patrolsChanged(): Promise<void> {
+    await requestSync(this.env);
   }
 }
 
@@ -54,19 +53,8 @@ export default {
     await consumeSyncBatch(batch, env);
   },
 
+  // Through the queue, like every other request, so runs don't pile up.
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(
-      reconcile(env).then(
-        (result) =>
-          console.log(JSON.stringify({ action: "reconcile", ...result })),
-        (error) =>
-          console.error(
-            JSON.stringify({
-              action: "reconcile_failed",
-              error: String(error),
-            }),
-          ),
-      ),
-    );
+    ctx.waitUntil(requestSync(env));
   },
 } satisfies ExportedHandler<BotEnv, SyncMessage>;

@@ -19,6 +19,7 @@
     "DISCORD_APPLICATION_ID": "",
     "DISCORD_PUBLIC_KEY": "",
     // Test server first, real server at go-live. See deployment.md.
+    // While the channel ID is blank, the bot does nothing.
     "DISCORD_GUILD_ID": "",
     "DISCORD_EVENTS_CHANNEL_ID": "",
     // Linked from error replies.
@@ -50,15 +51,14 @@
       {
         "queue": "ahoi-bot-sync",
         "max_batch_size": 10,
-        "max_batch_timeout": 3,
+        "max_batch_timeout": 1,
         "max_retries": 5,
         "max_concurrency": 1,
-        "dead_letter_queue": "ahoi-bot-sync-dlq",
       },
     ],
   },
   "triggers": {
-    // Poll the website every minute. Unchanged events cost no Discord calls.
+    // Check the website and the channel every minute.
     "crons": ["* * * * *"],
   },
 

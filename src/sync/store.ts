@@ -1,60 +1,93 @@
-export interface EventMessageRow {
-  event_id: string;
+export interface PostRow {
+  patrol_id: string;
   channel_id: string;
-  message_id: string;
-  last_render_hash: string;
-  retired: number;
-  updated_at: number;
+  message_id: string | null;
+  render_hash: string;
+  posting_since: number | null;
 }
 
-export function getRow(db: D1Database, eventId: string) {
+/** Longer than any single Discord or website call, so only a dead run loses it. */
+const leaseMs = 60_000;
+
+/** Only one run may change the channel at a time. */
+export async function takeLease(db: D1Database, now = Date.now()) {
+  const lease = crypto.randomUUID();
+  const state = await db
+    .prepare(
+      `UPDATE sync_state SET lease = ?, lease_until = ?
+      WHERE id = 1 AND lease_until <= ? AND not_before <= ? RETURNING lease`,
+    )
+    .bind(lease, now + leaseMs, now, now)
+    .first();
+  if (state) return { lease };
+  const busy = await db
+    .prepare("SELECT max(lease_until, not_before) AS until FROM sync_state")
+    .first<{ until: number }>();
+  return { retryMs: Math.max(1000, (busy?.until ?? now) - now) };
+}
+
+/** Extend the lease before each change. Throws if another run has taken over. */
+export async function keepLease(db: D1Database, lease: string) {
+  const kept = await db
+    .prepare(
+      "UPDATE sync_state SET lease_until = ? WHERE lease = ? RETURNING lease",
+    )
+    .bind(Date.now() + leaseMs, lease)
+    .first();
+  if (!kept) throw new Error("Another sync took over.");
+}
+
+export function releaseLease(db: D1Database, lease: string, notBefore = 0) {
   return db
-    .prepare("SELECT * FROM event_messages WHERE event_id = ?")
-    .bind(eventId)
-    .first<EventMessageRow>();
+    .prepare(
+      `UPDATE sync_state SET lease = NULL, lease_until = 0,
+        not_before = max(not_before, ?) WHERE lease = ?`,
+    )
+    .bind(notBefore, lease)
+    .run();
 }
 
-export async function allRows(db: D1Database) {
+export async function allPosts(db: D1Database) {
   const { results } = await db
-    .prepare("SELECT * FROM event_messages")
-    .all<EventMessageRow>();
+    .prepare("SELECT * FROM channel_post")
+    .all<PostRow>();
   return results;
 }
 
-export function saveRow(
+/** Record the intent to post, before posting. */
+export function savePosting(
   db: D1Database,
-  row: Omit<EventMessageRow, "updated_at">,
+  patrolId: string,
+  channelId: string,
+  now = Date.now(),
 ) {
   return db
     .prepare(
-      `INSERT INTO event_messages (event_id, channel_id, message_id, last_render_hash, retired, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(event_id) DO UPDATE SET channel_id = excluded.channel_id,
-        message_id = excluded.message_id, last_render_hash = excluded.last_render_hash,
-        retired = excluded.retired, updated_at = excluded.updated_at`,
+      `INSERT INTO channel_post (patrol_id, channel_id, render_hash, posting_since)
+      VALUES (?, ?, '', ?)`,
     )
-    .bind(
-      row.event_id,
-      row.channel_id,
-      row.message_id,
-      row.last_render_hash,
-      row.retired,
-      Date.now(),
-    )
+    .bind(patrolId, channelId, now)
     .run();
 }
 
-export function deleteRow(db: D1Database, eventId: string) {
+export function savePost(
+  db: D1Database,
+  patrolId: string,
+  messageId: string,
+  renderHash: string,
+) {
   return db
-    .prepare("DELETE FROM event_messages WHERE event_id = ?")
-    .bind(eventId)
+    .prepare(
+      `UPDATE channel_post SET message_id = ?, render_hash = ?, posting_since = NULL
+      WHERE patrol_id = ?`,
+    )
+    .bind(messageId, renderHash, patrolId)
     .run();
 }
 
-/** Forget retired events after 30 days. Their Discord posts stay as they are. */
-export function pruneRetired(db: D1Database) {
+export function forgetPost(db: D1Database, patrolId: string) {
   return db
-    .prepare("DELETE FROM event_messages WHERE retired = 1 AND updated_at < ?")
-    .bind(Date.now() - 30 * 86_400_000)
+    .prepare("DELETE FROM channel_post WHERE patrol_id = ?")
+    .bind(patrolId)
     .run();
 }

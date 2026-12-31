@@ -2,41 +2,23 @@ import { describe, expect, it } from "vitest";
 import { decodeButton, encodeButton } from "../src/discord/components";
 
 describe("button custom_id", () => {
-  it("round-trips actions", () => {
-    expect(decodeButton(encodeButton("join", "evt_1"))).toEqual({
-      kind: "ok",
-      action: "join",
-      eventId: "evt_1",
-    });
-    expect(decodeButton(encodeButton("leave-confirm", "a:b"))).toEqual({
-      kind: "ok",
-      action: "leave-confirm",
-      eventId: "a:b",
-    });
-    expect(decodeButton(encodeButton("cancel"))).toEqual({
-      kind: "ok",
-      action: "cancel",
-    });
+  it("round-trips, including IDs with colons", () => {
+    for (const id of ["evt_1", "series:2026-12-27"])
+      expect(decodeButton(encodeButton("join", id))).toEqual({
+        kind: "ok",
+        action: "join",
+        patrolId: id,
+      });
   });
 
-  it("treats other versions as outdated and keeps the event ID", () => {
-    expect(decodeButton("v2:join:evt_1")).toEqual({
-      kind: "outdated",
-      eventId: "evt_1",
-    });
-    expect(decodeButton("v1:rsvp:evt_1")).toEqual({
-      kind: "outdated",
-      eventId: "evt_1",
-    });
+  it("refuses IDs that would exceed Discord's limit", () => {
+    expect(() => encodeButton("leave", "x".repeat(100))).toThrow();
   });
 
-  it("rejects malformed IDs", () => {
-    expect(decodeButton("")).toEqual({ kind: "invalid" });
-    expect(decodeButton("hello")).toEqual({ kind: "invalid" });
-    expect(decodeButton("v1:join")).toEqual({ kind: "invalid" });
-  });
-
-  it("refuses IDs over Discord's 100-character limit", () => {
-    expect(() => encodeButton("join", "x".repeat(100))).toThrow();
+  it("tells outdated buttons from invalid ones", () => {
+    for (const old of ["v0:join:evt_1", "v2:join:evt_1", "v1:leave-confirm:e"])
+      expect(decodeButton(old)).toEqual({ kind: "outdated" });
+    for (const bad of ["", "join", "v1", "v1:join", "x:join:evt_1"])
+      expect(decodeButton(bad)).toEqual({ kind: "invalid" });
   });
 });

@@ -50,6 +50,25 @@ async function call(
   throw new DiscordError(response.status, retryAfter, detail);
 }
 
+export interface ChannelMessage {
+  id: string;
+  author: { id: string };
+}
+
+/** Newest first. */
+export async function listMessages(
+  env: DiscordEnv,
+  channelId: string,
+  limit: number,
+) {
+  const response = await call(
+    env,
+    "GET",
+    `/channels/${channelId}/messages?limit=${limit}`,
+  );
+  return (await response.json()) as ChannelMessage[];
+}
+
 export async function postMessage(
   env: DiscordEnv,
   channelId: string,
