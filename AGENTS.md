@@ -1,9 +1,9 @@
 # ahoi-bot
 
 Discord bot for After Hours Outreach. It posts patrol events into a Discord
-channel and lets members join and leave them with buttons. The design is in
-[dev_plan.md](dev_plan.md); deployment and manual testing are in
-[deployment.md](deployment.md).
+channel and lets members join and leave them with buttons. Deployment and manual
+testing are in [deployment.md](deployment.md). [dev_plan.md](dev_plan.md) is the
+original design, kept for background; this file and the code replace it.
 
 **Start here:** read [TODO.md](TODO.md) for current status, decisions made so
 far, and the next steps.
@@ -12,27 +12,34 @@ far, and the next steps.
 
 The website lives in a separate repo, `afterhoursoutreach.ca`, and is the
 single source of truth for users, approvals, events and signups. This bot
-stores only a mapping from event IDs to Discord message IDs.
+stores only which Discord message shows which patrol.
 
 - Both are Workers on the same Cloudflare account and talk through service
   bindings with RPC: the bot's `WEBSITE` binding points to Worker
-  `afterhoursoutreach-ca`, entrypoint `BotApi`. The bot polls `listEvents`
-  every minute instead of the website calling the bot after each change, so
-  the website needs as few changes as possible. `BotSync.eventChanged` exists
-  for instant updates (the mock uses it) but the website doesn't call it yet.
-- Keep website changes minimal: `BotApi` should wrap existing website code.
-  Record every website change in `main_site_changes.md`.
-- `src/contract.ts` mirrors the website's `BotApi` types. Keep them in sync and
-  make every change additive (optional fields first, bot support shipped before
+  `afterhoursoutreach-ca`, entrypoint `BotApi`. The website can call
+  `BotSync.patrolsChanged` for instant updates; the bot also checks every minute.
+- `src/contract.ts` is identical to the website's `src/server/bot/contract.ts`.
+  Make every change additive (optional fields first, bot support shipped before
   the website relies on it), so the repos never need to deploy in lockstep.
-- Linking reuses the website's existing Discord OAuth link
-  (`src/server/discord/`, table `discord_link`) instead of dev_plan.md §4.2's
-  token flow. The bot only sees `not_linked` plus a URL, so how the website
-  links accounts can change without touching the bot.
-- Deviations from dev_plan.md: per-role groups ship now, minute polling
-  replaces the website's sync hook, and `createLinkToken` is gone.
+- Record website changes made for the bot in `main_site_changes.md`.
+- Both use one Discord application. The website owns linking, roles and
+  nicknames; this bot owns the patrol channel and its buttons. Resetting the bot
+  token means updating both Workers.
 - The website's previews share a staging database and have Discord disabled.
   Only the production website Worker should be bound to this bot.
+
+## How the channel stays in line
+
+`syncChannel` (`src/sync/channel.ts`) is the only code that writes to the
+channel. Each run reads the website and the channel, then makes the channel match.
+
+- One run at a time, through a queue and a lease in D1.
+- If either read fails, nothing changes. An error is never "no patrols".
+- Discord orders messages by posting time, so patrols after a missing or
+  misplaced one are posted again.
+- The intent to post is saved before posting. If a run dies in between, the next
+  one finds the message instead of posting twice.
+- While `DISCORD_EVENTS_CHANNEL_ID` is blank, the bot does nothing.
 
 ## Names
 
@@ -43,7 +50,6 @@ dev_plan.md uses placeholder names. In this repo they are:
 | `patrol-discord-bot` Worker       | `ahoi-bot`                  |
 | `patrol-bot` D1 database          | `ahoi-bot`                  |
 | `patrol-bot-sync` queue           | `ahoi-bot-sync`             |
-| `patrol-bot-sync-dlq` queue       | `ahoi-bot-sync-dlq`         |
 | `<website-backend-worker>`        | `afterhoursoutreach-ca`     |
 | `docs/Discord_Bot_Plan.md`        | `dev_plan.md`               |
 | `@cloudflare/vitest-pool-workers` | `@cloudflare/vitest-plugin` |
@@ -71,5 +77,5 @@ dev_plan.md uses placeholder names. In this repo they are:
 - Authorize only by the verified Discord user ID from the interaction, never by
   a username typed on the website.
 - Send `allowed_mentions: { parse: [] }` on every message post and edit.
-- The bot never decides capacity; it shows what the website's `join` returned.
+- The bot never decides who can join or leave; it shows what the website returned.
 - Tokens live only in Wrangler secrets and are never logged.

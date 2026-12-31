@@ -16,8 +16,6 @@ bottom without needing the other.
 | Discord URL  | temporary tunnel                | `ahoi-bot.<subdomain>.workers.dev`    |
 | IDs and keys | `.dev.vars.mock`                | `wrangler.jsonc` and Wrangler secrets |
 
-The design is in [dev_plan.md](dev_plan.md).
-
 ---
 
 # Part A: Mock bot
@@ -47,10 +45,8 @@ Do A1 to A4 once. Repeat A5 each time you want to run the mock.
 ## A2. Create the Discord application
 
 1. Go to <https://discord.com/developers/applications> → **New Application**.
-   Name it something members will recognize, e.g. "AHOI Patrols". Don't reuse
-   the website's Discord application: it has the Manage Roles permission and
-   its own bot token. A separate one keeps this bot's permissions minimal and
-   lets either token be rotated without touching the other repo.
+   Use one only for testing, never the live one: an application has a single
+   button address, so the mock and the live bot can't share it.
 2. **General Information:** set the icon and description. Copy the
    **Application ID** and **Public Key** for A4. Neither is secret.
    Leave **Interactions Endpoint URL** empty for now.
@@ -119,28 +115,32 @@ step 2 each time.
 
 Open <http://localhost:8788>:
 
-1. **Add sample patrols.** Three posts appear in `#patrol-announcements`
-   within a few seconds: a regular patrol, a 2-spot patrol, and a "Patrol +
-   orientation".
-2. **Click Join in Discord.** You aren't linked yet, so you get a private
-   reply with a **Connect Discord** button. It opens the mock's link page,
-   which only works on the computer running the mock. Choose a member type,
-   link, then click Join again. You get "You're signed up" and the post's
-   count goes up.
-3. **Leave:** click Leave, try Cancel, then Leave → Yes, leave.
-4. **Full:** on the mock page, add fake signups until a patrol is full. The
-   post shows "This patrol is full" and Join is disabled. On the 8-spot
-   patrol, a regular member gets "full" before all spots are taken, because
-   spots are held for medics and new volunteers.
+1. **Add sample patrols.** Four posts appear in `#patrol-announcements` within a
+   few seconds: the previous patrol and the next three. A fifth waits its turn.
+2. **Click Join in Discord.** You aren't linked yet, so you get a private reply
+   with a **Connect your AHOI account** button. It opens the mock's link page,
+   which only works on the computer running the mock. Choose a member type, link,
+   then click Join again. The reply has a Leave button, and your name appears.
+3. **Leave:** click Leave, then Join in the reply to undo it. Try double-clicking.
+4. **Full:** on "Small patrol" (2 spots, 1 new volunteer at most), add fake
+   signups until it is full, then Join. Try it as a new volunteer once that spot
+   is taken. On a 12-spot patrol, add 8 regular signups: the rest are held.
 5. **Member states:** under Linked Discord accounts, switch yourself to
-   "Awaiting approval" or "No recent website sign-in" and click Join.
-6. **Event changes:** edit the time or meeting point, close sign-ups, cancel,
-   hide (the post is removed), unhide, delete, or "Start now" (shows ended).
-7. **Repair:** delete a bot post by hand in Discord, then click **Refresh all
-   posts** on the mock page. The post comes back.
-8. **Polling:** the deployed bot polls every minute. Locally, Wrangler doesn't
-   run cron triggers, so the mock pushes each change to the bot instead. To
-   run one poll by hand: `curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"`.
+   "Awaiting approval", "Inactive" or "No recent website sign-in" and click Join.
+6. **Over time:** use **Start now**, **Past the cutoff**, then **End now** on the
+   first patrol. It closes, becomes "Previous patrol", the old previous post goes,
+   and the fifth patrol is posted.
+7. **Changes:** edit the time or place, close sign-ups, cancel, restore, hide or
+   delete. Create a patrol dated before the others: later ones are posted again
+   to keep date order.
+8. **Repair:** delete a bot post by hand in Discord, then click **Refresh the
+   channel**.
+9. **Website down:** stop `pnpm mock:website` and click Join. The posts stay, and
+   the reply says nothing was confirmed.
+
+The deployed bot also checks every minute. Locally, Wrangler doesn't run cron
+triggers, so the mock tells the bot about each change instead. To run one check
+by hand: `curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"`.
 
 Logs from both Workers appear in their terminals.
 
@@ -172,11 +172,13 @@ The bot is a single Cloudflare Worker named `ahoi-bot`. It runs on the **same
 Cloudflare account** as the website Worker (`afterhoursoutreach-ca`), which is
 required for the two to talk through service bindings.
 
-You deploy against a test server first (B1 to B6), then switch to the real
-server (B7).
+**Order:** website release 1 (`feat/discord-integration`) first, because this bot
+binds to the website's `BotApi`; then the bot; then website release 2
+(`feat/discord-instant-updates`), which binds to this bot. A deploy whose binding
+doesn't exist yet fails.
 
-> **Current state:** the real website doesn't export `BotApi` yet, so a deployed
-> bot can't do anything useful until the website side (B6) ships.
+**Deploying before launch is safe.** While `DISCORD_EVENTS_CHANNEL_ID` is blank,
+the bot never calls Discord or the website.
 
 ## B1. Prerequisites
 
@@ -198,16 +200,12 @@ pnpm wrangler whoami
 
 ## B2. Create the Discord application
 
-If you did Part A, you can reuse that application: skip to B3 and use the same
-application ID, public key and bot token. An application has only one
-Interactions Endpoint URL, so the mock and the deployed bot can't both receive
-button clicks at the same time.
+The website and this bot share one application, so members see a single bot. The
+website uses it for linking, roles and nicknames. Don't use the test application
+from Part A.
 
-1. Go to <https://discord.com/developers/applications> → **New Application**.
-   Name it something members will recognize, e.g. "AHOI Patrols". Don't reuse
-   the website's Discord application: it has the Manage Roles permission and
-   its own bot token. A separate one keeps this bot's permissions minimal and
-   lets either token be rotated without touching the other repo.
+1. Go to <https://discord.com/developers/applications>. Create an application, or
+   open the existing "AHOI Bot" one if you're reusing it.
 2. **General Information:** set the icon and description. Copy the
    **Application ID** and **Public Key** for B4. Neither is secret.
    Leave **Interactions Endpoint URL** empty for now.
@@ -219,37 +217,36 @@ button clicks at the same time.
    - **Public Bot: OFF.** Requires OAuth2 Code Grant: **OFF**. All three
      privileged gateway intents: **OFF**.
 
-## B3. Set up the test server
-
-If you did Part A, you can reuse that server and channel: you only need their
-IDs.
+## B3. Set up the server
 
 1. In Discord, **User Settings → Advanced → Developer Mode: on**.
-2. Create a text channel `#patrol-announcements`. The bot never creates
-   channels; it only posts in the one you configure.
-3. Right-click the server icon → **Copy Server ID**, and right-click the
-   channel → **Copy Channel ID**. You need both in B4.
-4. Invite the bot: open this URL while signed in to Discord, replacing all of
-   `<APPLICATION_ID>`, including the `<` and `>`, with the number from B2.
+2. Create the patrol channel, visible to **organizers and the bot only** for now.
+   The bot never creates channels. Nobody else needs Send Messages or Create
+   Threads.
+3. Right-click the server icon → **Copy Server ID**, and right-click the channel →
+   **Copy Channel ID**. You need both in B4.
+4. Invite the bot, or update its permissions if it is already in the server: open
+   this URL, replacing all of `<APPLICATION_ID>` with the number from B2.
 
    ```
-   https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot&permissions=84992
+   https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot&permissions=402738177
    ```
 
-   `84992` is View Channels, Send Messages, Embed Links and Read Message
-   History, and nothing else. The bot shows as **offline**; that is normal.
+   That is Manage Roles, Manage Nicknames and Create Invite for the website, and
+   View Channels, Send Messages, Embed Links and Read Message History for this bot.
+   The bot shows as **offline**; that is normal.
 
-5. If the channel is private, add the bot's role to it with those same four
-   permissions.
+5. Add the bot's role to the channel with View Channel, Send Messages, Embed Links
+   and Read Message History.
+6. Move the bot's role above every role it manages.
 
 ## B4. Deploy the Worker
 
-1. Create the database and queues (once):
+1. Create the database and queue (once):
 
    ```bash
    pnpm wrangler d1 create ahoi-bot
    pnpm wrangler queues create ahoi-bot-sync
-   pnpm wrangler queues create ahoi-bot-sync-dlq
    ```
 
 2. Fill in `wrangler.jsonc` and commit it. None of these are secret. Use the
@@ -257,11 +254,12 @@ IDs.
    - `database_id`: printed by `d1 create`; replaces the all-zero placeholder.
    - `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`: from B2.
    - `DISCORD_GUILD_ID` (server ID) and `DISCORD_EVENTS_CHANNEL_ID`: from B3.
+     Leave the channel ID blank to deploy without posting anything yet.
 
 3. Set the secrets. Both are required before the first deploy.
 
    ```bash
-   pnpm wrangler secret put DISCORD_BOT_TOKEN   # paste the token from B2
+   pnpm wrangler secret put DISCORD_BOT_TOKEN   # the same token as the website
    openssl rand -hex 32                         # generate an ops token
    pnpm wrangler secret put OPS_TOKEN           # paste the generated value
    ```
@@ -296,48 +294,29 @@ refuses, check that `DISCORD_PUBLIC_KEY` in `wrangler.jsonc` matches the portal
 and that you redeployed after changing it. Run `pnpm tail` and save again to see
 the requests.
 
-## B6. Connect the website (afterhoursoutreach.ca repo)
+## B6. Connect the website and run the pilot
 
-The bot needs one thing from the website: a `BotApi` class (a
-`WorkerEntrypoint` with exactly the methods in `src/contract.ts`) exported from
-the website's `src/worker.ts`. It wraps the website's existing event and signup
-code. The bot polls it every minute, so the website doesn't need to call the
-bot. [main_site_changes.md](main_site_changes.md) records what changed there.
-
-Ship `BotApi` with a website deploy. It can go out before or after the bot;
-until both are live, the bot's polls fail harmlessly and show up in its logs.
-Then check that website events appear in the test channel and that Join and
-Leave work.
-
-Optional later: for instant updates after website signups, the website can
-call the bot's `BotSync.eventChanged` through a `DISCORD_BOT` service binding
-to `ahoi-bot`. Keep that binding off website previews, which share the staging
-database.
-
-## B7. Go live on the real server
-
-1. Delete any test events on the website.
-2. Invite the bot to the real server with the same URL as B3.
-3. Create `#patrol-announcements`, visible to **admins and the bot only** for
-   now. Give the bot's role a channel override: View Channel, Send Messages,
-   Embed Links, Read Message History ✅. Nobody else needs Send Messages or
-   Create Threads.
-4. Set `DISCORD_GUILD_ID` and `DISCORD_EVENTS_CHANNEL_ID` to the real server's
-   IDs in `wrangler.jsonc` and `pnpm run deploy`. The bot notices the channel
-   changed and posts every current event fresh in the new channel within a
-   minute. The old test posts stay where they were.
-5. To post right away instead of waiting for the next poll:
+1. Merge the website's `feat/discord-instant-updates` for instant updates.
+2. Patrols appear within a minute of setting the channel ID. To check right away:
 
    ```bash
    curl -X POST -H "Authorization: Bearer $OPS_TOKEN" \
      https://ahoi-bot.<subdomain>.workers.dev/ops/resync
    ```
 
-6. Admins check the posts and test Join and Leave with their own accounts.
-7. Open the channel to members: allow View Channel and Read Message History for
-   the **Volunteer** role only. The website's role sync already manages that
-   role. Pin a short how-to.
-8. Remove the bot from the test server, or leave it; it ignores other servers.
+3. Organizers link their accounts, check the posts, and test Join and Leave with a
+   clearly named test patrol. Volunteers will see it on the website, so cancel it
+   afterwards.
+
+## B7. Open the channel to members
+
+Allow View Channel and Read Message History for the **New Volunteer**,
+**Volunteer** and **Organizer** roles. The website's role sync manages those
+roles. Pin a short how-to.
+
+To move to another channel or server, change the IDs in `wrangler.jsonc` and
+`pnpm run deploy`. Current patrols are posted there within a minute. Old posts
+stay where they were.
 
 ## B8. Deploying changes
 
@@ -346,7 +325,7 @@ database.
 - **Changed `vars`** (e.g. a channel ID): edit `wrangler.jsonc`, then
   `pnpm run deploy`.
 - **Contract changes:** additive only. Ship the bot's support first, then the
-  website change (dev_plan.md §11).
+  website change.
 
 ### Deploying from CI (not enabled yet)
 
@@ -363,11 +342,12 @@ that runs `pnpm run deploy`, with repository secrets:
 - **Logs:** `pnpm tail`, or Cloudflare dashboard → Workers & Pages → `ahoi-bot`
   → Logs.
 - **Stop posting:** remove the bot's Send Messages permission on the channel
-  (instant), or set `"crons": []` in `wrangler.jsonc` and `pnpm run deploy`.
+  (instant), or blank `DISCORD_EVENTS_CHANNEL_ID` and `pnpm run deploy`.
 - **Stop buttons:** clear the Interactions Endpoint URL in the Developer
   Portal.
 - **Roll back:** `pnpm wrangler rollback`.
 - **Leaked bot token:** Developer Portal → Bot → **Reset Token**, then
   `pnpm wrangler secret put DISCORD_BOT_TOKEN`.
-- **Stuck syncs:** check the `ahoi-bot-sync-dlq` queue in the dashboard, then
-  call `/ops/resync`.
+  Update the website's `DISCORD_BOT_TOKEN` too.
+- **Posts look stale:** `pnpm tail` shows a `sync` line every minute, or
+  `sync_failed` with the reason. `/ops/resync` runs one now and reports what it did.

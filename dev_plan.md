@@ -1,5 +1,8 @@
 # Discord Bot Plan: Patrol Events Bot
 
+> The original design, kept for background. The bot has since moved on:
+> [AGENTS.md](AGENTS.md) describes how it works now.
+
 > **For the coding agent:** this plan describes the design and the parts that must be right for the integration to work securely. Names, fields and payload shapes are **placeholders**. Check them against the website/backend repo and adapt them. Items marked **REQUIRED** must not be weakened while doing so.
 
 ---

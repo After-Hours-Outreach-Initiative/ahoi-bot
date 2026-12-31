@@ -1,86 +1,25 @@
 # TODO
 
-A high-level checklist of what's left. [dev_plan.md](dev_plan.md) is the
-original design; where the bot deliberately differs from it, AGENTS.md says so.
+The agreed plan and launch checklist are in
+`discord-bot-integration_2026-12-27.md`, one folder above this repo.
 [deployment.md](deployment.md) has the commands.
 
-## Where we left off (2026-11-30)
+## Where we left off (2026-12-30)
 
-- The bot is fully built and tested (44 tests) against `mock/`, a fake
-  website. It ran end to end locally with dummy credentials. It has **not** yet
-  run against real Discord.
-- **Next step (person):** create the Discord app and test server, then try the
-  mock demo on the test server (deployment.md Part A).
-- **Next step (code), after the demo:** the website side, in the
-  `afterhoursoutreach.ca` repo (section 3 below). Nothing has been changed
-  there yet. Log each change in [main_site_changes.md](main_site_changes.md).
-- Decisions already made: reuse the website's existing Discord OAuth link
-  (not the plan's token flow), show per-role counts now, poll the website every
-  minute instead of a website hook, keep website changes minimal, test against
-  the production website with "TEST – ignore" events for now.
-- Nothing in this repo is committed yet.
+The bot is built to that plan and tested against `mock/`, a fake website. This
+version has not run against real Discord yet, and nothing is deployed.
 
-## 1. Accounts and setup (no code)
-
-- [ ] Create the Discord application and bot (deployment.md A2).
-- [ ] Test Discord server with `#patrol-announcements`, bot invited
-      (deployment.md A3).
-- [ ] Try the bot with mock data (deployment.md A4 to A6).
-- [ ] For the real deploy: fill in the Discord IDs in `wrangler.jsonc`,
-      create the D1 database and queues, set the two secrets, deploy, set the
-      Interactions Endpoint URL (deployment.md B4, B5).
-
-## 2. Bot (this repo)
-
-Done: rendering with per-role breakdown, Discord REST wrapper with rate-limit
-handling, queue consumer (post / edit / re-post / delete), one-minute polling
-and `POST /ops/resync`, Join, Leave with confirmation, "not linked" and
-"sign in again" replies, mock website for local testing, tests.
-
-- [ ] Adjust wording and layout after trying it on the test server.
-
-## 3. Website (afterhoursoutreach.ca repo)
-
-Record each change in [main_site_changes.md](main_site_changes.md).
-
-- [ ] **`BotApi` entrypoint** exported from `src/worker.ts`: `getEvent`,
-      `listEvents`, `join`, `leave` (see `src/contract.ts`). A thin wrapper
-      around the existing event and signup code (`findEvent`, `changeSignup`,
-      `storedActor`), so the website's own rules and capacity checks apply.
-- [ ] **Turn the Discord connection back on.** The OAuth link and role sync
-      exist, but the "Connect Discord" section is commented out in account
-      settings. `not_linked` replies need a working link to send people to.
-      This is a product decision for whoever paused it (see below).
-- [ ] **Local development simulation** of `BotApi`, as the website's own rules
-      require for external integrations, excluded from production and
-      preview builds.
-
-## 4. Test and launch
-
-- [ ] Manual checklist on the test server against the production website,
-      using "TEST – ignore" events (dev_plan.md §9.2).
-- [ ] Go-live on the real server, channel restricted to the Volunteer role
-      (deployment.md B7).
+- [ ] Try it on the test server with the mock (deployment.md Part A).
+- [ ] Adjust wording and layout after trying it.
+- [ ] Website release 1, then deploy the bot, then website release 2
+      (deployment.md Part B).
+- [ ] Pilot with organizers, then open the channel to members.
 - [ ] Optional: deploy from CI on `main` (deployment.md B8).
 
-## Open questions
+## Later
 
-- **Re-enabling Discord linking on the website.** Linking also adds members to
-  the server and manages their Volunteer, Organizer and Medic roles
-  automatically. Turning it back on for the bot turns that on too.
-- **Visibility.** The website hides regular patrols from volunteers who aren't
-  patrol-approved. In a channel open to the whole Volunteer role, they would
-  see them (but Join would still refuse them).
-- **Stale sessions.** Signups from Discord need a website sign-in within the
-  last 30 days, because the website re-checks a live session on every signup.
-
-## 5. Later
-
-- [ ] Attendee names on posts (§11 B).
-- [ ] Reminders before an event, waitlist (§11 C).
-- [ ] Instant website → bot updates through `BotSync.eventChanged`, if the
-      one-minute poll ever feels slow.
-- [ ] Announcements (§12).
+- [ ] Reminders, drop-out and medic shortage alerts, cancellation DMs.
+- [ ] My patrols, waitlist, a one-time ping per patrol.
 - [ ] Staging environment (below).
 
 ## Future: a staging setup
