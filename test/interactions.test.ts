@@ -187,6 +187,9 @@ describe("interactions", () => {
       }),
     ).toBe("This patrol is full (12 / 12).");
     expect(
+      await say({ status: "full", patrol, message: "This event is full." }),
+    ).toBe("This event is full.");
+    expect(
       await say({
         status: "new_volunteers_full",
         patrol: sampleSummary({ newVolunteers: { signedUp: 4, max: 4 } }),

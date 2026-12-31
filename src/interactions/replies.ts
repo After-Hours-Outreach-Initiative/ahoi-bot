@@ -48,15 +48,17 @@ export function signupReply(
         "You're not on this patrol.",
         patrol?.state === "open" ? undo("join") : {},
       );
+    // A limit an organizer is about to lower can refuse people before the
+    // counts reach it, so only quote numbers that explain the answer.
     case "full":
       return reply(
-        patrol
+        patrol && patrol.signedUp >= patrol.spots
           ? `This patrol is full (${patrol.signedUp} / ${patrol.spots}).`
-          : "This patrol is full.",
+          : (message ?? "This patrol is full."),
       );
     case "new_volunteers_full":
       return reply(
-        patrol
+        patrol && patrol.newVolunteers.signedUp >= patrol.newVolunteers.max
           ? `All ${patrol.newVolunteers.max} new volunteer spots on this patrol are taken. Try another upcoming patrol.`
           : "The new volunteer spots on this patrol are taken. Try another upcoming patrol.",
       );
