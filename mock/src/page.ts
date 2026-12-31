@@ -1,7 +1,5 @@
-import type { EventStatus } from "../../src/contract";
-import type { MockEventRow } from "./api";
+import type { MockPatrol as Row } from "./api";
 
-type Row = MockEventRow & { state: EventStatus };
 type Member = {
   discord_id: string;
   name: string;
@@ -35,6 +33,7 @@ const accessOptions = (selected = "ok") =>
     ["ok", "Approved, signed in"],
     ["not_approved", "Awaiting approval"],
     ["signed_out", "No recent website sign-in"],
+    ["inactive", "Inactive"],
   ]
     .map(
       ([v, l]) =>
@@ -48,12 +47,11 @@ function eventFields(row?: Row) {
   <label>Start <input type="datetime-local" data-local-for="starts_at" required></label>
   <input type="hidden" name="starts_at" value="${row?.starts_at ?? ""}">
   <label>Title (optional) <input name="title" value="${esc(row?.title)}" placeholder="Patrol"></label>
-  <label>Meeting point <input name="meeting_point" value="${esc(row?.meeting_point ?? "Main Street Library")}" required></label>
-  <label>Map link (optional) <input name="meeting_point_url" type="url" value="${esc(row?.meeting_point_url)}"></label>
+  <label>Meeting point <input name="meeting_point" value="${esc(row?.meeting_point ?? "Oppenheimer Park")}" required></label>
   <div class="row">
-    <label>Spots <input name="spots" type="number" min="1" value="${row?.spots ?? 8}"></label>
-    <label>Medic spots held <input name="min_medic" type="number" min="0" value="${row?.min_medic ?? 2}"></label>
-    <label>New-volunteer spots held <input name="min_new" type="number" min="0" value="${row?.min_new ?? 2}"></label>
+    <label>Spots <input name="spots" type="number" min="1" value="${row?.spots ?? 12}"></label>
+    <label>Medics min <input name="min_medic" type="number" min="0" value="${row?.min_medic ?? 2}"></label>
+    <label>New volunteers min <input name="min_new" type="number" min="0" value="${row?.min_new ?? 2}"></label>
     <label>New volunteers max <input name="max_new" type="number" min="0" value="${row?.max_new ?? 4}"></label>
   </div>`;
 }
@@ -64,16 +62,19 @@ function eventCard(row: Row) {
   return `
   <article id="event-${esc(row.id)}" class="card">
     <div class="head">
-      <h3>${esc(row.title || "Patrol")} <span class="badge ${row.state}">${row.state}</span>${row.hidden ? ' <span class="badge hidden">hidden</span>' : ""}</h3>
+      <h3>${esc(row.title || "Patrol")} <span class="badge ${row.shown.state}">${row.shown.state}</span>${row.hidden ? ' <span class="badge hidden">hidden</span>' : ""}</h3>
       <time data-ts="${row.starts_at}"></time>
     </div>
-    <p>${esc(row.meeting_point)} · <strong>${row.confirmed} / ${row.spots}</strong> signed up
-      (medics ${row.medics} / ${row.min_medic} held, new volunteers ${row.newcomers}, max ${row.max_new})</p>
+    <p>${esc(row.meeting_point)} · <strong>${row.shown.signedUp} / ${row.spots}</strong> signed up
+      (medics ${row.shown.medics.signedUp}, min ${row.min_medic}; new volunteers ${row.shown.newVolunteers.signedUp}, min ${row.min_new}, max ${row.max_new})<br>
+      <span class="muted">${esc(row.shown.people.map((person) => person.name).join(", "))}</span></p>
     <form method="post" action="/events/${esc(row.id)}" class="actions">
       ${act("toggle-open", row.open ? "Close sign-ups" : "Reopen sign-ups")}
       ${act("toggle-cancelled", row.cancelled ? "Restore" : "Cancel event")}
       ${act("toggle-hidden", row.hidden ? "Unhide" : "Hide")}
-      ${act("end-now", "Start now (ends it)")}
+      ${act("start-now", "Start now")}
+      ${act("pass-cutoff", "Past the cutoff")}
+      ${act("end-now", "End now")}
       ${act("delete", "Delete", 'class="danger"')}
     </form>
     <form method="post" action="/events/${esc(row.id)}" class="actions">
@@ -100,19 +101,19 @@ export function page(events: Row[], members: Member[], linkDiscordId?: string) {
      Here you just choose what kind of member this Discord account should be.</p>
   <form method="post" action="/members" class="card stack">
     <label>Discord user ID <input name="discord_id" value="${esc(linkDiscordId)}" required></label>
-    <label>Name <input name="name" value="Test volunteer"></label>
+    <label>Name <input name="name" value="Test V."></label>
     <label>Member type <select name="kind">${kindOptions()}</select></label>
     <label>Account state <select name="access">${accessOptions()}</select></label>
     <button>Link this Discord account</button>
   </form>
-  <p>Then go back to Discord and click Join again. <a href="/">Back to the mock website</a></p>`
+  <p>Then go back to Discord and click again. <a href="/">Back to the mock website</a></p>`
       : `
   <h1>Mock website</h1>
   <p>Fake events and members for testing the bot on your Discord test server.
      Changes here refresh the Discord posts within a few seconds.</p>
   <form method="post" class="actions">
     <button formaction="/events/samples">Add sample patrols</button>
-    <button formaction="/sync-all">Refresh all posts</button>
+    <button formaction="/sync-all">Refresh the channel</button>
   </form>
 
   <h2>Events</h2>
@@ -144,7 +145,7 @@ export function page(events: Row[], members: Member[], linkDiscordId?: string) {
     <summary>Link an account by ID</summary>
     <form method="post" action="/members" class="stack">
       <label>Discord user ID <input name="discord_id" required></label>
-      <label>Name <input name="name" value="Test volunteer"></label>
+      <label>Name <input name="name" value="Test V."></label>
       <label>Member type <select name="kind">${kindOptions()}</select></label>
       <label>Account state <select name="access">${accessOptions()}</select></label>
       <button>Link</button>
@@ -172,7 +173,7 @@ export function page(events: Row[], members: Member[], linkDiscordId?: string) {
   button.danger { border-color: var(--danger); color: var(--danger); }
   .badge { font-size: 0.8rem; font-weight: normal; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); }
   .badge.open { border-color: var(--accent); color: var(--accent); }
-  .badge.cancelled, .badge.full { border-color: var(--danger); color: var(--danger); }
+  .badge.cancelled, .badge.started { border-color: var(--danger); color: var(--danger); }
   .muted, time { color: var(--muted); }
   summary { cursor: pointer; }
 </style>

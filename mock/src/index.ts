@@ -1,16 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Hono, type Context } from "hono";
 import type { BotApi as BotApiContract } from "../../src/contract";
-import {
-  eventSelect,
-  getEvent,
-  join,
-  leave,
-  listEvents,
-  status,
-  type MockEnv,
-  type MockEventRow,
-} from "./api";
+import { allPatrols, change, getChannel, type MockEnv } from "./api";
 import { page } from "./page";
 
 /** Same interface the real website exports, backed by fake data. */
@@ -18,24 +9,22 @@ export class BotApi
   extends WorkerEntrypoint<MockEnv>
   implements BotApiContract
 {
-  getEvent(eventId: string) {
-    return getEvent(this.env, eventId);
+  getChannel() {
+    return getChannel(this.env);
   }
-  listEvents() {
-    return listEvents(this.env);
+  join(patrolId: string, discordUserId: string) {
+    return this.#change("join", patrolId, discordUserId);
   }
-  async join(eventId: string, discordUserId: string) {
-    const result = await join(this.env, eventId, discordUserId);
-    console.log(
-      JSON.stringify({ rpc: "join", eventId, discordUserId, result }),
-    );
-    return result;
+  leave(patrolId: string, discordUserId: string) {
+    return this.#change("leave", patrolId, discordUserId);
   }
-  async leave(eventId: string, discordUserId: string) {
-    const result = await leave(this.env, eventId, discordUserId);
-    console.log(
-      JSON.stringify({ rpc: "leave", eventId, discordUserId, result }),
-    );
+  async #change(
+    action: "join" | "leave",
+    patrolId: string,
+    discordUserId: string,
+  ) {
+    const result = await change(this.env, action, patrolId, discordUserId);
+    console.log(JSON.stringify({ rpc: action, patrolId, result }));
     return result;
   }
 }
@@ -43,10 +32,10 @@ export class BotApi
 type C = Context<{ Bindings: MockEnv }>;
 const app = new Hono<{ Bindings: MockEnv }>();
 
-/** Ask the local bot to refresh a post now. Fine if the bot isn't running. */
-function notifyBot(c: C, eventId: string) {
+/** Ask the local bot to refresh the channel now. Fine if it isn't running. */
+function notifyBot(c: C) {
   c.executionCtx.waitUntil(
-    c.env.BOT.eventChanged(eventId, "updated").catch((error: unknown) =>
+    c.env.BOT.patrolsChanged().catch((error: unknown) =>
       console.warn(
         `Bot not reachable (is \`pnpm dev:mock\` running?): ${error}`,
       ),
@@ -54,6 +43,16 @@ function notifyBot(c: C, eventId: string) {
   );
 }
 
+const hour = 3_600_000;
+const day = 24 * hour;
+const fakeNames = [
+  "Ashe H.",
+  "Ivan Z.",
+  "Vince C.",
+  "Noor A.",
+  "Sam O.",
+  "Lee P.",
+];
 const int = (value: unknown, fallback = 0) => {
   const n = Number(value);
   return Number.isFinite(n) ? Math.max(0, Math.round(n)) : fallback;
@@ -64,8 +63,8 @@ const text = (value: unknown) =>
     .slice(0, 200);
 
 app.get("/", async (c) => {
-  const [events, members] = await Promise.all([
-    c.env.DB.prepare(`${eventSelect} ORDER BY e.starts_at`).all<MockEventRow>(),
+  const [patrols, members] = await Promise.all([
+    allPatrols(c.env),
     c.env.DB.prepare("SELECT * FROM mock_member ORDER BY name").all<{
       discord_id: string;
       name: string;
@@ -73,57 +72,52 @@ app.get("/", async (c) => {
       access: string;
     }>(),
   ]);
-  return c.html(
-    page(
-      events.results.map((row) => ({ ...row, state: status(row) })),
-      members.results,
-    ),
-  );
+  return c.html(page(patrols, members.results));
 });
+
+const insertEvent = `INSERT INTO mock_event
+  (id, title, starts_at, ends_at, meeting_point, spots, min_medic, min_new, max_new)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 app.post("/events", async (c) => {
   const form = await c.req.parseBody();
   const id = crypto.randomUUID().slice(0, 8);
-  await c.env.DB.prepare(
-    `INSERT INTO mock_event (id, title, starts_at, meeting_point, meeting_point_url, spots, min_medic, min_new, max_new)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
+  const startsAt = int(form.starts_at, Date.now() + day);
+  await c.env.DB.prepare(insertEvent)
     .bind(
       id,
       text(form.title) || null,
-      int(form.starts_at, Date.now() + 86_400_000),
-      text(form.meeting_point) || "Main Street Library",
-      text(form.meeting_point_url) || null,
-      Math.max(1, int(form.spots, 8)),
+      startsAt,
+      startsAt + 3 * hour,
+      text(form.meeting_point) || "Oppenheimer Park",
+      Math.max(1, int(form.spots, 12)),
       int(form.min_medic, 2),
       int(form.min_new, 2),
       int(form.max_new, 4),
     )
     .run();
-  notifyBot(c, id);
+  notifyBot(c);
   return c.redirect(`/#event-${id}`);
 });
 
 app.post("/events/samples", async (c) => {
-  const day = 86_400_000;
   const tonight = new Date();
   tonight.setUTCHours(5, 0, 0, 0); // 9 PM Pacific
   const base = tonight.getTime() + day;
-  const samples = [
-    [null, base, "Main Street Library", 8],
-    [null, base + 2 * day, "Victory Square", 2],
-    ["Patrol + orientation", base + 7 * day, "Oppenheimer Park", 12],
-  ] as const;
-  for (const [title, startsAt, place, spots] of samples) {
-    const id = crypto.randomUUID().slice(0, 8);
-    await c.env.DB.prepare(
-      `INSERT INTO mock_event (id, title, starts_at, meeting_point, spots, min_medic, min_new, max_new)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
+  // One that has ended, then more than fit, so ending one brings in the next.
+  for (const [title, startsAt, place, spots] of [
+    [null, base - 3 * day, "Victory Square", 12],
+    [null, base, "Oppenheimer Park", 12],
+    ["Small patrol", base + 2 * day, "Victory Square", 2],
+    ["Winter patrol", base + 7 * day, "Oppenheimer Park", 12],
+    [null, base + 9 * day, "Main Street Library", 12],
+  ] as const)
+    await c.env.DB.prepare(insertEvent)
       .bind(
-        id,
+        crypto.randomUUID().slice(0, 8),
         title,
         startsAt,
+        startsAt + 3 * hour,
         place,
         spots,
         spots > 2 ? 2 : 0,
@@ -131,8 +125,7 @@ app.post("/events/samples", async (c) => {
         spots > 2 ? 4 : 1,
       )
       .run();
-    notifyBot(c, id);
-  }
+  notifyBot(c);
   return c.redirect("/");
 });
 
@@ -144,14 +137,13 @@ app.post("/events/:id", async (c) => {
     case "save":
       await db
         .prepare(
-          `UPDATE mock_event SET title = ?, starts_at = ?, meeting_point = ?, meeting_point_url = ?,
-          spots = ?, min_medic = ?, min_new = ?, max_new = ? WHERE id = ?`,
+          `UPDATE mock_event SET title = ?, ends_at = ends_at - starts_at + ?2, starts_at = ?2,
+          meeting_point = ?, spots = ?, min_medic = ?, min_new = ?, max_new = ? WHERE id = ?`,
         )
         .bind(
           text(form.title) || null,
           int(form.starts_at, Date.now()),
           text(form.meeting_point) || "Meeting point",
-          text(form.meeting_point_url) || null,
           Math.max(1, int(form.spots, 1)),
           int(form.min_medic),
           int(form.min_new),
@@ -170,22 +162,39 @@ app.post("/events/:id", async (c) => {
         .run();
       break;
     }
-    case "end-now":
+    // Move the times so the patrol is in each state right now.
+    case "start-now":
+    case "pass-cutoff":
+    case "end-now": {
+      const [startedAgo, left] = {
+        "start-now": [60_000, 3 * hour],
+        "pass-cutoff": [hour, 2 * hour],
+        "end-now": [3 * hour, -60_000],
+      }[form.action];
       await db
-        .prepare("UPDATE mock_event SET starts_at = ? WHERE id = ?")
-        .bind(Date.now() - 60_000, id)
+        .prepare(
+          "UPDATE mock_event SET starts_at = ?, ends_at = ?, cutoff_minutes = 30 WHERE id = ?",
+        )
+        .bind(Date.now() - startedAgo!, Date.now() + left!, id)
         .run();
       break;
+    }
     case "add-fake": {
       const kind = ["medic", "new"].includes(String(form.kind))
         ? String(form.kind)
         : "regular";
-      // Fake signups bypass capacity on purpose, to set up "full" quickly.
+      // Fake signups bypass capacity on purpose, like an organizer can.
       await db
         .prepare(
-          "INSERT INTO mock_signup (event_id, person, kind) VALUES (?, ?, ?)",
+          "INSERT INTO mock_signup (event_id, person, kind, name, created_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(id, `fake:${crypto.randomUUID()}`, kind)
+        .bind(
+          id,
+          `fake:${crypto.randomUUID()}`,
+          kind,
+          fakeNames[Math.floor(Math.random() * fakeNames.length)],
+          Date.now(),
+        )
         .run();
       break;
     }
@@ -202,15 +211,12 @@ app.post("/events/:id", async (c) => {
       await db.prepare("DELETE FROM mock_event WHERE id = ?").bind(id).run();
       break;
   }
-  notifyBot(c, id);
+  notifyBot(c);
   return c.redirect(`/#event-${id}`);
 });
 
-app.post("/sync-all", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT id FROM mock_event").all<{
-    id: string;
-  }>();
-  for (const { id } of results) notifyBot(c, id);
+app.post("/sync-all", (c) => {
+  notifyBot(c);
   return c.redirect("/");
 });
 
@@ -231,15 +237,16 @@ app.post("/members", async (c) => {
   )
     .bind(
       discordId,
-      text(form.name) || "Test volunteer",
+      text(form.name) || "Test V.",
       ["medic", "new"].includes(String(form.kind))
         ? String(form.kind)
         : "regular",
-      ["not_approved", "signed_out"].includes(String(form.access))
+      ["not_approved", "signed_out", "inactive"].includes(String(form.access))
         ? String(form.access)
         : "ok",
     )
     .run();
+  notifyBot(c);
   return c.redirect("/#members");
 });
 
